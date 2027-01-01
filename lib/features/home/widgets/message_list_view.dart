@@ -2792,7 +2792,7 @@ class _MessageListViewState extends State<MessageListView> {
     bool isPlainUserBubble(ChatMessage m) =>
         m.role == 'user' &&
         !ContextOperation.isSummary(m) &&
-        m.subagentReportBatch == null;
+        true;
     final hideUserHeader =
         isPlainUserBubble(message) &&
         index > 0 &&

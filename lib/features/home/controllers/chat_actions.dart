@@ -59,6 +59,7 @@ import '../../../core/services/api/stream/stream_chunk.dart';
 import '../../../core/services/api/stream/stream_chunk_handler.dart';
 import '../../../core/services/api/tool_call_cancellation.dart';
 import '../../../core/services/chat/chat_service.dart';
+import '../../../core/services/sync/yiono_cloud_sync_service.dart';
 import '../../../core/services/app_exit_flush.dart';
 import '../../../core/services/mobile_background.dart';
 import '../../../core/services/workspace/tool_run_registry.dart';
@@ -1536,6 +1537,77 @@ class ChatActions {
   /// - Showing snackbars on errors
   /// - Scrolling once to the newly appended tail
   /// - Haptic feedback
+  /// Persist a user bubble locally (and push to cloud if exclusive bound assistant)
+  /// WITHOUT triggering an LLM request, enabling default multi-bubble sending.
+  Future<ChatActionResult> appendUserBubbleOnly({
+    required ChatInputData input,
+    required Conversation conversation,
+    Assistant? assistantOverride,
+  }) async {
+    if (input.isEmpty) {
+      return ChatActionResult.error('empty_input');
+    }
+    final settings = contextProvider.read<SettingsProvider>();
+    final assistantProvider = contextProvider.read<AssistantProvider>();
+    try {
+      await assistantProvider.loaded;
+    } catch (e) {
+      return ChatActionResult.error(e.toString());
+    }
+    final assistant =
+        assistantOverride ??
+        assistantProvider.resolveConversationAssistant(
+          conversation.assistantId,
+        );
+    if (chatController.currentConversation?.id == conversation.id &&
+        chatController.hasMoreAfter) {
+      final loaded = await chatController.loadEndWindow();
+      if (loaded) {
+        viewModel.restoreMessageUiState();
+      }
+    }
+    try {
+      final userParts = await MessageGenerationService
+          .buildPersistedUserMessageParts(input, assistant: assistant);
+      final userMessage = await chatService.addMessage(
+        id: input.draftSubmission?.id,
+        conversationId: conversation.id,
+        role: 'user',
+        parts: userParts,
+        quotes: input.quotes,
+      );
+      if (input.draftSubmission != null && chatService.composerDrafts != null) {
+        await chatService.composerDrafts!.finishSubmission(
+          input.draftSubmission!,
+        );
+      }
+      if (await chatController.appendPersistedTailMessages([userMessage])) {
+        viewModel.restoreMessageUiState();
+      }
+      onMessagesChanged?.call();
+      if (chatController.currentConversation?.id == conversation.id) {
+        onSendPairAppended?.call();
+      }
+      final modelConfig = messageGenerationService.getModelConfig(
+        settings,
+        assistant,
+        conversation: conversation,
+      );
+      unawaited(
+        YionoCloudSyncService.instance.pushUserMessage(
+          chatService: chatService,
+          userMessage: userMessage,
+          assistantId: assistant?.id ?? conversation.assistantId,
+          assistantProvider: assistantProvider,
+          modelId: modelConfig.modelId,
+        ),
+      );
+      return ChatActionResult.success(userMessage);
+    } catch (e) {
+      return ChatActionResult.error(e.toString());
+    }
+  }
+
   Future<ChatActionResult> sendMessage({
     required ChatInputData input,
     required Conversation conversation,

@@ -4017,6 +4017,8 @@ class ChatService extends ChangeNotifier {
   }
 
   Future<ChatMessage> addMessage({
+    String? id,
+    DateTime? timestamp,
     required String conversationId,
     required String role,
     String content = '',
@@ -4024,6 +4026,8 @@ class ChatService extends ChangeNotifier {
     List<QuoteRef> quotes = const [],
     String? modelId,
     String? providerId,
+    int? promptTokens,
+    int? completionTokens,
     int? totalTokens,
     bool isStreaming = false,
     String? reasoningText,
@@ -4058,6 +4062,8 @@ class ChatService extends ChangeNotifier {
     }
 
     var message = ChatMessage(
+      id: id,
+      timestamp: timestamp,
       role: role,
       content: parts == null ? content : null,
       parts: parts,
@@ -4065,6 +4071,8 @@ class ChatService extends ChangeNotifier {
       conversationId: conversationId,
       modelId: modelId,
       providerId: providerId,
+      promptTokens: promptTokens,
+      completionTokens: completionTokens,
       totalTokens: totalTokens,
       isStreaming: isStreaming,
       reasoningText: reasoningText,

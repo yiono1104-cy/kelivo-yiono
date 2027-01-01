@@ -1,0 +1,60 @@
+name: Build Kelivo Yiono APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: build-yiono-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cache Gradle dependencies and wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Set up Flutter 3.47.6 (with Pub & Flutter SDK cache)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.6'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Build Android arm64 release APK
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk Kelivo-Yiono-arm64.apk
+          ls -lh Kelivo-Yiono-arm64.apk
+
+      - name: Upload Kelivo-Yiono-arm64.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kelivo-Yiono-arm64
+          path: Kelivo-Yiono-arm64.apk
+          retention-days: 30

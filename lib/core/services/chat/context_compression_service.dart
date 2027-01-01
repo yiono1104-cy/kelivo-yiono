@@ -23,6 +23,7 @@ import 'compression_planner.dart';
 import '../../models/token_usage.dart';
 import '../api/chat_api_service.dart';
 import 'chat_service.dart';
+import '../sync/yiono_cloud_sync_service.dart';
 
 Future<int> _estimateMaterials(List<String> materials) => Isolate.run(
   () => materials.fold<int>(0, (sum, part) => sum + estimateTokens(part)),
@@ -1421,6 +1422,18 @@ class ContextCompressionService extends ChangeNotifier {
     }
     task.phase = CompressionPhase.completed;
     task.completedAt = DateTime.now();
+    final committedOp = task.candidate;
+    if (committedOp != null && committedOp.summary.trim().isNotEmpty) {
+      unawaited(
+        YionoCloudSyncService.instance.pushCompressionSnapshot(
+          chatService: chat,
+          conversationId: task.resultConversationId ?? task.conversationId,
+          summary: committedOp.summary,
+          cutoffExternalId: committedOp.anchorGroupId,
+          createdAt: committedOp.createdAt,
+        ),
+      );
+    }
     _releaseRequest(task);
     try {
       await _publish(task);

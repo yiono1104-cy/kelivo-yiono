@@ -1489,6 +1489,12 @@ class ChatMessageWidget extends StatefulWidget {
   /// Off for exports, which must render the whole user message.
   final bool collapseLongUserText;
 
+  /// Compact consecutive multi-bubble user grouping: hide repeated header
+  /// (avatar/nickname/timestamp) on continuation bubbles and hide bottom
+  /// action bar on non-final bubbles (long-press menu remains available).
+  final bool hideUserHeader;
+  final bool hideUserActions;
+
   const ChatMessageWidget({
     this.timelineStorage,
     super.key,
@@ -1543,6 +1549,8 @@ class ChatMessageWidget extends StatefulWidget {
     this.collapseThinkingSteps,
     this.onInlineImageAspect,
     this.collapseLongUserText = true,
+    this.hideUserHeader = false,
+    this.hideUserActions = false,
   });
 
   @override
@@ -2313,7 +2321,9 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
     );
     final visualText = mappedUser.text;
     final showUserActions =
-        !widget.embeddedTranscript && userMessageSettings.showActions;
+        !widget.embeddedTranscript &&
+        !widget.hideUserActions &&
+        userMessageSettings.showActions;
     final showVersionSwitcher = (widget.versionCount ?? 1) > 1;
     final mediaPreview = _buildAttachmentPreview(
       context,
@@ -2342,15 +2352,23 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
           )
         : null;
 
+    final topPad = widget.embeddedTranscript
+        ? 6.0
+        : (widget.hideUserHeader ? 3.0 : 12.0);
+    final bottomPad = widget.embeddedTranscript
+        ? 6.0
+        : (widget.hideUserActions ? 3.0 : 12.0);
     return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: widget.embeddedTranscript ? 0 : 16,
-        vertical: widget.embeddedTranscript ? 6 : 12,
+      padding: EdgeInsets.fromLTRB(
+        widget.embeddedTranscript ? 0 : 16,
+        topPad,
+        widget.embeddedTranscript ? 0 : 16,
+        bottomPad,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          if (!widget.embeddedTranscript) ...[
+          if (!widget.embeddedTranscript && !widget.hideUserHeader) ...[
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [

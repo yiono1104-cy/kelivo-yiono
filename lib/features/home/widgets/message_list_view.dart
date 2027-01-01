@@ -2789,7 +2789,23 @@ class _MessageListViewState extends State<MessageListView> {
         widget.onToggleFavorite != null &&
         message.role == 'assistant' &&
         !message.isStreaming;
+    bool isPlainUserBubble(ChatMessage m) =>
+        m.role == 'user' &&
+        !ContextOperation.isSummary(m) &&
+        m.subagentReportBatch == null;
+    final hideUserHeader =
+        isPlainUserBubble(message) &&
+        index > 0 &&
+        index < _effectiveRenderModels.length &&
+        isPlainUserBubble(_effectiveRenderModels[index - 1].message);
+    final hideUserActions =
+        isPlainUserBubble(message) &&
+        index >= 0 &&
+        index + 1 < _effectiveRenderModels.length &&
+        isPlainUserBubble(_effectiveRenderModels[index + 1].message);
     return ChatMessageWidget(
+      hideUserHeader: hideUserHeader,
+      hideUserActions: hideUserActions,
       timelineStorage: _timelineStorage.putIfAbsent(
         message.id,
         PageStorageBucket.new,

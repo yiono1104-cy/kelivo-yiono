@@ -807,6 +807,7 @@ class ChatInputBar extends StatefulWidget {
     this.subagentReply = false,
     this.hintText,
     this.sendButtonTooltip,
+    this.canTriggerPendingReply = false,
     this.backgroundImageActive = false,
     this.inputBackgroundOpacityLight =
         SettingsProvider.defaultChatInputBackgroundOpacityLight,
@@ -893,6 +894,7 @@ class ChatInputBar extends StatefulWidget {
   final String? chatModelProviderKey;
   final String? chatModelId;
   final String? sendButtonTooltip;
+  final bool canTriggerPendingReply;
   final bool backgroundImageActive;
   final double inputBackgroundOpacityLight;
   final double inputBackgroundOpacityDark;
@@ -2439,6 +2441,9 @@ class _ChatInputBarState extends State<ChatInputBar>
         _images.isEmpty &&
         _docs.isEmpty &&
         _uiContext == null) {
+      if (widget.canTriggerPendingReply && send != null) {
+        await send(const ChatInputData(text: ''));
+      }
       return;
     }
     final submissionTarget = (widget.mediaController ?? _ownedNativeMedia)
@@ -4863,13 +4868,18 @@ class _ChatInputBarState extends State<ChatInputBar>
           SizedBox(width: widget.subagentReply ? 4 : 8),
         ],
         _CompactSendButton(
-          enabled: hasInput && !_composerLocked && !_hasUnreadyAttachments,
+          enabled:
+              (hasInput || widget.canTriggerPendingReply) &&
+              !_composerLocked &&
+              !_hasUnreadyAttachments,
           loading: widget.loading && (!hasInput || _composerLocked),
           onSend: _handleSend,
           onStop: widget.loading ? widget.onStop : null,
           color: theme.colorScheme.primary,
           icon: Lucide.ArrowUp,
-          tooltip: widget.sendButtonTooltip,
+          tooltip: (!hasInput && widget.canTriggerPendingReply)
+              ? '再点一次呼叫回复'
+              : widget.sendButtonTooltip,
         ),
       ],
     );

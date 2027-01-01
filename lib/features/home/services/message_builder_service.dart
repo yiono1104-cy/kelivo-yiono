@@ -16,6 +16,7 @@ import '../../../core/database/chat_database_repository.dart';
 import '../../../core/models/assistant.dart';
 import '../../../core/models/chat_input_data.dart';
 import '../../../core/models/chat_message.dart';
+import '../../../core/services/sync/yiono_cloud_sync_service.dart';
 import '../../../core/models/context_operation.dart';
 import '../../../core/models/message_part.dart';
 import '../../../core/models/conversation.dart';
@@ -385,6 +386,63 @@ class MessageBuilderService {
   /// [responsesScope] selects native Responses replay for matching artifacts.
   /// [claudeSource] keeps ordinary Claude blocks on their original model.
   /// [googleProviderId] limits Gemini signatures to their original provider.
+  List<Map<String, dynamic>> _mergeConsecutiveUserMessages(
+    List<Map<String, dynamic>> input,
+  ) {
+    if (input.length < 2) return input;
+    final result = <Map<String, dynamic>>[];
+    for (final msg in input) {
+      final isPlainUser =
+          msg['role'] == 'user' && msg['_contextSummary'] != true;
+      if (isPlainUser &&
+          result.isNotEmpty &&
+          result.last['role'] == 'user' &&
+          result.last['_contextSummary'] != true) {
+        final prev = result.last;
+        final prevContent = prev['content'];
+        final nextContent = msg['content'];
+        if (prevContent is String && nextContent is String) {
+          if (prevContent.trim().isEmpty) {
+            prev['content'] = nextContent;
+          } else if (nextContent.trim().isNotEmpty) {
+            prev['content'] = '$prevContent\n\n$nextContent';
+          }
+        } else if (prevContent is List && nextContent is List) {
+          prevContent.addAll(nextContent);
+        } else if (prevContent is List && nextContent is String) {
+          if (nextContent.trim().isNotEmpty) {
+            prevContent.add(<String, dynamic>{'type': 'text', 'text': nextContent});
+          }
+        } else if (prevContent is String && nextContent is List) {
+          final combined = <dynamic>[
+            if (prevContent.trim().isNotEmpty)
+              <String, dynamic>{'type': 'text', 'text': prevContent},
+            ...nextContent,
+          ];
+          prev['content'] = combined;
+        }
+        final nextMedia = msg[internalMediaPathsKey];
+        if (nextMedia is List && nextMedia.isNotEmpty) {
+          final prevMedia = (prev[internalMediaPathsKey] as List?)?.toList() ?? <dynamic>[];
+          prevMedia.addAll(nextMedia);
+          prev[internalMediaPathsKey] = prevMedia;
+        }
+        final nextDocs = msg[multimodalInternalDocumentPathsKey];
+        if (nextDocs is List && nextDocs.isNotEmpty) {
+          final prevDocs = (prev[multimodalInternalDocumentPathsKey] as List?)?.toList() ?? <dynamic>[];
+          prevDocs.addAll(nextDocs);
+          prev[multimodalInternalDocumentPathsKey] = prevDocs;
+        }
+        if (msg[internalRevisionIdKey] != null) {
+          prev[internalRevisionIdKey] = msg[internalRevisionIdKey];
+        }
+      } else {
+        result.add(msg);
+      }
+    }
+    return result;
+  }
+
   List<Map<String, dynamic>> buildApiMessages({
     required List<ChatMessage> messages,
     required Map<String, int> versionSelections,
@@ -689,7 +747,10 @@ class MessageBuilderService {
         continue;
       }
       final role = m.role == 'assistant' ? 'assistant' : 'user';
-      final message = <String, dynamic>{'role': role, 'content': content};
+      final stampedContent = ContextOperation.isSummary(m)
+          ? content
+          : YionoCloudSyncService.instance.stampContentForModel(m, content);
+      final message = <String, dynamic>{'role': role, 'content': stampedContent};
       if (role == 'user') {
         if (ContextOperation.isSummary(m)) {
           message['_contextSummary'] = true;
@@ -744,13 +805,17 @@ class MessageBuilderService {
       out.add(message);
     }
 
+    // Merge consecutive user bubbles (multi-bubble send mode) so Gemini / OpenAI
+    // receive valid alternating turns without losing any media/document refs.
+    final merged = _mergeConsecutiveUserMessages(out);
+
     // Carry the cumulative state on the last message so subsequent context
     // trimming and textless assistant replies cannot lose the recovery.
     final recoveryArtifact = thinkingRecovery.artifact;
-    if (out.isNotEmpty && recoveryArtifact != null) {
-      out.last[multimodalInternalClaudeThinkingRecoveryKey] = recoveryArtifact;
+    if (merged.isNotEmpty && recoveryArtifact != null) {
+      merged.last[multimodalInternalClaudeThinkingRecoveryKey] = recoveryArtifact;
     }
-    return out;
+    return merged;
   }
 
   /// Collect structured `_kelivo_media_paths` entries from image/file parts.

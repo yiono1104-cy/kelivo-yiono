@@ -2024,6 +2024,7 @@ class _HomePageState extends State<HomePage>
       conversation?.assistantId,
     );
     return ChatInputSection(
+      canTriggerPendingReply: _controller.hasPendingUserBubble,
       documentRoute: resolveComposerDocumentRoute(
         context,
         conversation: conversation,

@@ -661,6 +661,62 @@ class HomeViewModel extends ChangeNotifier {
     );
   }
 
+  ChatMessage? get latestPendingUserMessage {
+    final conv = currentConversation;
+    if (conv == null || _isConversationBusy(conv.id)) return null;
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final m = messages[i];
+      if (ContextOperation.isSummary(m)) continue;
+      if (m.role == 'user') return m;
+      return null;
+    }
+    return null;
+  }
+
+  bool get hasPendingUserBubble => latestPendingUserMessage != null;
+
+  Future<ChatInputSubmissionResult> appendUserBubbleOnly(
+    ChatInputData input,
+  ) async {
+    if (input.isEmpty) {
+      return ChatInputSubmissionResult.rejected;
+    }
+    final sourceConversation = input.draftSubmission == null
+        ? currentConversation
+        : _chatService
+              .getConversation(input.draftSubmission!.conversationId)
+              ?.copyWith();
+    if (input.draftSubmission != null && sourceConversation == null) {
+      return ChatInputSubmissionResult.rejected;
+    }
+    if (currentConversation == null) {
+      await createNewConversation();
+    }
+    if (currentConversation == null) {
+      onError?.call('no_conversation');
+      return ChatInputSubmissionResult.rejected;
+    }
+    final activeConversation = sourceConversation ?? currentConversation!;
+    await _clearSuggestionsFor(activeConversation.id);
+    onHapticFeedback?.call();
+    final sourceAssistant = _contextProvider
+        .read<AssistantProvider>()
+        .resolveConversationAssistant(activeConversation.assistantId);
+    final result = await _chatActions.appendUserBubbleOnly(
+      input: input,
+      conversation: activeConversation,
+      assistantOverride: sourceAssistant,
+    );
+    if (!result.success) {
+      if (result.errorMessage != 'empty_input') {
+        onError?.call(result.errorMessage ?? 'unknown_error');
+      }
+      return ChatInputSubmissionResult.rejected;
+    }
+    notifyListeners();
+    return ChatInputSubmissionResult.sent;
+  }
+
   Future<ChatInputSubmissionResult> sendMessage(ChatInputData input) async {
     final sourceConversation = input.draftSubmission == null
         ? currentConversation

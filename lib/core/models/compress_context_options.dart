@@ -2,6 +2,7 @@ import 'carried_original.dart';
 export 'carried_selection.dart';
 import '../utils/token_estimator.dart';
 import 'chat_message.dart';
+import '../services/sync/yiono_cloud_sync_service.dart';
 import 'context_operation.dart';
 import 'message_part.dart';
 
@@ -356,7 +357,8 @@ String? conversationLineForCompression(
   if (ContextOperation.isSummary(message)) {
     return '$compressionSummarySourcePrefix${message.id}]\n$content';
   }
-  return '[source message:${message.id}; role=${message.role}]\n${message.role == 'assistant' ? 'Assistant' : 'User'}: $content';
+  final stamped = YionoCloudSyncService.instance.stampContentForModel(message, content);
+  return '[source message:${message.id}; role=${message.role}]\n${message.role == 'assistant' ? 'Assistant' : 'User'}: $stamped';
 }
 
 String buildConversationTextForCompression(

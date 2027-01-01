@@ -100,6 +100,7 @@ class ChatInputSection extends StatelessWidget {
     this.onContextOperations,
     this.conversationId,
     this.sendButtonTooltip,
+    this.canTriggerPendingReply = false,
     this.backgroundImageActive = false,
   });
 
@@ -171,6 +172,7 @@ class ChatInputSection extends StatelessWidget {
   /// thinking budget shared by every other conversation under that assistant.
   final bool chatModelIsConversationOverride;
   final String? sendButtonTooltip;
+  final bool canTriggerPendingReply;
   final bool backgroundImageActive;
 
   @override
@@ -232,6 +234,7 @@ class ChatInputSection extends StatelessWidget {
       onSelectModel: onSelectModel,
       onLongPressSelectModel: onLongPressSelectModel,
       conversationId: conversationId,
+      canTriggerPendingReply: canTriggerPendingReply,
       onOpenTools: onOpenTools,
       onLongPressTools: onLongPressTools,
       onOpenWorkspace: onOpenWorkspace,

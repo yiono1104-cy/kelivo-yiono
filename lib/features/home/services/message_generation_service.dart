@@ -35,6 +35,7 @@ import '../../../core/services/api/reasoning/reasoning_dialects.dart';
 import '../../../core/services/model_spec/model_spec_resolver.dart';
 import '../../../core/providers/workspace_provider.dart';
 import '../../../core/services/chat/chat_service.dart';
+import '../../../core/services/sync/yiono_cloud_sync_service.dart';
 import '../../../core/services/chat/document_text_extractor.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../core/services/logging/context_logger.dart';
@@ -879,6 +880,60 @@ class MessageGenerationService {
     );
     final cfg = packed.cfg;
     final apiMessages = packed.apiMessages;
+    String latestUserText = '';
+    for (final msg in requestMessages.reversed) {
+      if (msg.role == 'user' && msg.content.trim().isNotEmpty) {
+        latestUserText = msg.content.trim();
+        break;
+      }
+    }
+    if (latestUserText.isNotEmpty) {
+      final visibleIds = requestMessages
+          .where((m) => m.id.isNotEmpty && !ContextOperation.isSummary(m))
+          .map((m) => m.id)
+          .toList();
+      final recentCtx = <Map<String, String>>[];
+      for (final m in requestMessages.reversed) {
+        if ((m.role == 'user' || m.role == 'assistant') &&
+            m.content.trim().isNotEmpty &&
+            !ContextOperation.isSummary(m)) {
+          recentCtx.add(<String, String>{
+            'role': m.role,
+            'content': m.content.trim().length > 200
+                ? m.content.trim().substring(0, 200)
+                : m.content.trim(),
+          });
+          if (recentCtx.length >= 4) break;
+        }
+      }
+      final liveContext = await YionoCloudSyncService.instance.fetchLiveContext(
+        conversationId: currentConversation?.id,
+        assistantId: assistant?.id ?? assistantId ?? currentConversation?.assistantId,
+        assistantProvider: assistants,
+        userMessage: latestUserText,
+        modelId: modelId,
+        visibleExternalIds: visibleIds,
+        visibleWindowSize: visibleIds.length,
+        recentContext: recentCtx.reversed.toList(),
+      );
+      if (liveContext != null && liveContext.isNotEmpty) {
+        // Strict tail-only injection into the final user message to protect 99% Gemini prefix cache.
+        for (var i = apiMessages.length - 1; i >= 0; i--) {
+          final item = apiMessages[i];
+          if (item['role'] == 'user' && item['_contextSummary'] != true) {
+            final cur = item['content'];
+            if (cur is String) {
+              item['content'] = cur.trim().isEmpty
+                  ? liveContext
+                  : '$cur\n\n$liveContext';
+            } else if (cur is List) {
+              cur.add(<String, dynamic>{'type': 'text', 'text': '\n\n$liveContext'});
+            }
+            break;
+          }
+        }
+      }
+    }
     final toolDefs = packed.toolDefs;
     final hasBuiltInSearch = packed.hasBuiltInSearch;
     final workspaceContext = packed.workspaceContext;

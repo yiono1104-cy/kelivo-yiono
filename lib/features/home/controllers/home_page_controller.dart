@@ -43,6 +43,7 @@ import '../../../core/providers/quick_phrase_provider.dart';
 import '../../../core/providers/instruction_injection_provider.dart';
 import '../../../core/providers/memory_provider.dart';
 import '../../../core/services/chat/chat_service.dart';
+import '../../../core/services/sync/yiono_cloud_sync_service.dart';
 import '../../../core/utils/scheduler_idle.dart';
 import '../../../core/services/tts/tts_text_selection.dart';
 import '../../../core/services/haptics.dart';
@@ -1112,7 +1113,31 @@ class HomePageController extends ChangeNotifier {
     _scrollCtrl.positionAtBottomOnOpen();
   }
 
+  StreamSubscription<String>? _yionoSyncSub;
+
   void _initializeProviders() {
+    _yionoSyncSub?.cancel();
+    _yionoSyncSub = YionoCloudSyncService.instance.onConversationSynced.listen((
+      syncedConversationId,
+    ) {
+      if (!_context.mounted) return;
+      if (currentConversation?.id == syncedConversationId) {
+        unawaited(
+          _chatController.refreshTimelineAfterMutation().then((_) {
+            if (_context.mounted) notifyListeners();
+          }),
+        );
+      }
+    });
+    Future.microtask(() async {
+      await YionoCloudSyncService.instance.ensureLoaded();
+      if (!_context.mounted) return;
+      await YionoCloudSyncService.instance.pullNewMessages(
+        chatService: _chatService,
+        assistantProvider: _context.read<AssistantProvider>(),
+        fallbackConversationId: currentConversation?.id,
+      );
+    });
     try {
       final quickPhraseProvider = _context.read<QuickPhraseProvider>();
       Future.microtask(() async {
@@ -1834,10 +1859,19 @@ class HomePageController extends ChangeNotifier {
     }
   }
 
+  bool get hasPendingUserBubble =>
+      !isCurrentConversationLoading && _viewModel.hasPendingUserBubble;
+
   Future<ChatInputSubmissionResult> _sendComposerMessage(
     ChatInputData input,
   ) async {
     if (input.isEmpty) {
+      final pendingUser = _viewModel.latestPendingUserMessage;
+      if (pendingUser != null && !isCurrentConversationLoading) {
+        await regenerateAtMessage(pendingUser, assistantAsNewReply: true);
+        notifyListeners();
+        return ChatInputSubmissionResult.sent;
+      }
       return ChatInputSubmissionResult.rejected;
     }
     if (input.documents.isNotEmpty) {
@@ -1913,6 +1947,18 @@ class HomePageController extends ChangeNotifier {
           _userMessageEditState?.messageId == editState.messageId) {
         _exitUserMessageEdit(clearDraft: false);
       }
+      unawaited(
+        YionoCloudSyncService.instance.updateMessageOnCloud(
+          chatService: _chatService,
+          conversationId: newMsg.conversationId,
+          externalId: editState.messageId,
+          content: newMsg.content,
+          newExternalId: newMsg.id,
+          assistantProvider: _context.mounted
+              ? _context.read<AssistantProvider>()
+              : null,
+        ),
+      );
       await regenerateAtMessage(newMsg);
       return ChatInputSubmissionResult.sent;
     }
@@ -1920,7 +1966,11 @@ class HomePageController extends ChangeNotifier {
       await _createNewConversation();
     }
 
-    final result = await _viewModel.sendMessage(input);
+    // Global default multi-bubble send: non-empty input appends bubble only
+    // without calling LLM; tapping Send on an empty input triggers the reply.
+    final result = input.subagentReport != null
+        ? await _viewModel.sendMessage(input)
+        : await _viewModel.appendUserBubbleOnly(input);
     if (result != ChatInputSubmissionResult.rejected) {
       notifyListeners();
     }
@@ -2063,6 +2113,10 @@ class HomePageController extends ChangeNotifier {
 
     if (!_context.mounted) return;
     final settings = _context.read<SettingsProvider>();
+    final replacedCloudIds = <String>{};
+    if (message.role == 'assistant' && !assistantAsNewReply) {
+      replacedCloudIds.add(message.id);
+    }
     if (settings.regenerateDeleteTrailingMessages &&
         currentConversation?.id == message.conversationId) {
       final versioning = _messageGenerationService
@@ -2075,8 +2129,21 @@ class HomePageController extends ChangeNotifier {
           versioning.lastKeep < messages.length - 1) {
         for (int i = versioning.lastKeep + 1; i < messages.length; i++) {
           _translations.remove(messages[i].id);
+          replacedCloudIds.add(messages[i].id);
         }
       }
+    }
+    if (replacedCloudIds.isNotEmpty) {
+      unawaited(
+        YionoCloudSyncService.instance.deleteMessagesFromCloud(
+          chatService: _chatService,
+          conversationId: message.conversationId,
+          externalIds: replacedCloudIds.toList(),
+          assistantProvider: _context.mounted
+              ? _context.read<AssistantProvider>()
+              : null,
+        ),
+      );
     }
 
     final success = await _viewModel.regenerateAtMessage(
@@ -2229,6 +2296,13 @@ class HomePageController extends ChangeNotifier {
       });
     }
     if (_composerDrafts == null) _appendPendingBrowserTaskDraft(id);
+    unawaited(
+      YionoCloudSyncService.instance.pullNewMessages(
+        chatService: _chatService,
+        assistantProvider: _context.read<AssistantProvider>(),
+        fallbackConversationId: id,
+      ),
+    );
   }
 
   Future<void> _reverseConvoFade() async {
@@ -2474,6 +2548,18 @@ class HomePageController extends ChangeNotifier {
       for (final id in removedIds) {
         _translations.remove(id);
       }
+      if (removedIds.isNotEmpty) {
+        unawaited(
+          YionoCloudSyncService.instance.deleteMessagesFromCloud(
+            chatService: _chatService,
+            conversationId: message.conversationId,
+            externalIds: removedIds.toList(),
+            assistantProvider: _context.mounted
+                ? _context.read<AssistantProvider>()
+                : null,
+          ),
+        );
+      }
     } finally {
       _settleAfterSlotRemoval(
         gid,
@@ -2612,6 +2698,18 @@ class HomePageController extends ChangeNotifier {
       for (final id in removed) {
         _translations.remove(id);
       }
+      if (removed.isNotEmpty) {
+        unawaited(
+          YionoCloudSyncService.instance.deleteMessagesFromCloud(
+            chatService: _chatService,
+            conversationId: conversationId,
+            externalIds: removed.toList(),
+            assistantProvider: _context.mounted
+                ? _context.read<AssistantProvider>()
+                : null,
+          ),
+        );
+      }
       if (currentConversation?.id != conversationId) return;
       _selecting = false;
       _selectedItems.clear();
@@ -2698,6 +2796,18 @@ class HomePageController extends ChangeNotifier {
     final gid = (newMsg.groupId ?? newMsg.id);
     versionSelections[gid] = newMsg.version;
     notifyListeners();
+    unawaited(
+      YionoCloudSyncService.instance.updateMessageOnCloud(
+        chatService: _chatService,
+        conversationId: newMsg.conversationId,
+        externalId: message.id,
+        content: newMsg.content,
+        newExternalId: newMsg.id,
+        assistantProvider: _context.mounted
+            ? _context.read<AssistantProvider>()
+            : null,
+      ),
+    );
 
     if (!result.shouldSend) return;
     if (message.role == 'assistant') {
@@ -3076,6 +3186,13 @@ class HomePageController extends ChangeNotifier {
 
   Future<void> _handleAssistantMessageFinished(ChatMessage message) async {
     if (!_context.mounted || message.role != 'assistant') return;
+    unawaited(
+      YionoCloudSyncService.instance.pushCompletedTurn(
+        chatService: _chatService,
+        assistantMessage: message,
+        assistantProvider: _context.read<AssistantProvider>(),
+      ),
+    );
     final settings = _context.read<SettingsProvider>();
     if (settings.ttsAutoPlayAssistantReplies) {
       await _speakAssistantMessage(message, autoPlay: true);
@@ -4465,6 +4582,13 @@ class HomePageController extends ChangeNotifier {
     if (state == AppLifecycleState.resumed) {
       if (_startupWarmupDeferred) _scheduleStartupWarmup();
       ScreenWakelock.reassert();
+      unawaited(
+        YionoCloudSyncService.instance.pullNewMessages(
+          chatService: _chatService,
+          assistantProvider: _context.read<AssistantProvider>(),
+          fallbackConversationId: currentConversation?.id,
+        ),
+      );
     }
   }
 
@@ -4614,6 +4738,8 @@ class HomePageController extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(_yionoSyncSub?.cancel());
+    _yionoSyncSub = null;
     _switchSerial++;
     uiSearchNavigation.dispose();
     final owner = _composerOwner;
